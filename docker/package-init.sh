@@ -671,6 +671,7 @@ R_BIN="${R_DEST}/bin/R"
 # Same reasoning as the run launcher: package build scripts call this directly
 # through R_HOME, where no .env has been applied.
 export LD_LIBRARY_PATH="${R_DEST}/lib/R/lib:${R_DEST}/syslib\${LD_LIBRARY_PATH:+:}\${LD_LIBRARY_PATH}"
+export FONTCONFIG_FILE="\${FONTCONFIG_FILE:-${R_DEST}/fontconfig/fonts.conf}"
 if [ "\$#" -eq 0 ] || [ "\${1#-}" != "\$1" ]; then
     # No file argument, or a flag such as -e: hand through unchanged.
     exec "\$R_BIN" --no-echo --no-restore "\$@"
@@ -794,6 +795,26 @@ if [ -n "$R_ARCH" ] && [ "$INSTALL_FAILED" != true ]; then
     echo "Carried $(ls -1 "${R_DEST}/syslib" | wc -l) shared libraries into ${R_DEST}/syslib"
     rm -f /tmp/r-syslibs.txt
 
+    # Fontconfig's config lives at /etc/fonts/fonts.conf, and NsJail mounts
+    # /usr but NOT /etc — see api/config/sandbox.cfg, whose only /etc entries
+    # are ld.so.cache and an inline hosts file. So every R plot that draws text
+    # emitted "Fontconfig error: Cannot load default config file" into the
+    # caller's stderr. The fonts themselves were never the problem: they are in
+    # /usr/share/fonts, which IS mounted.
+    #
+    # Carried into the R tree rather than fixed by mounting /etc/fonts, because
+    # /pkgs/r/<version> is already mounted and widening the jail's mount set is
+    # not worth doing for a config file. The copy is self-sufficient: the dirs
+    # it names are under /usr, and its only include is conf.d with
+    # ignore_missing="yes".
+    if [ -r /etc/fonts/fonts.conf ]; then
+        mkdir -p "${R_DEST}/fontconfig"
+        cp /etc/fonts/fonts.conf "${R_DEST}/fontconfig/fonts.conf"
+        echo "Carried fonts.conf into ${R_DEST}/fontconfig"
+    else
+        echo "WARNING: /etc/fonts/fonts.conf not found; R plots will warn about fontconfig"
+    fi
+
     cat > "$R_DEST/pkg-info.json" << EOF
 {
     "language": "r",
@@ -819,6 +840,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export R_HOME="${SCRIPT_DIR}/lib/R"
 export R_LIBS_SITE="${SCRIPT_DIR}/lib/R/site-library"
 export LD_LIBRARY_PATH="${SCRIPT_DIR}/lib/R/lib:${SCRIPT_DIR}/syslib${LD_LIBRARY_PATH:+:}${LD_LIBRARY_PATH}"
+export FONTCONFIG_FILE="${FONTCONFIG_FILE:-${SCRIPT_DIR}/fontconfig/fonts.conf}"
 exec "${SCRIPT_DIR}/bin/Rscript" "$@"
 EOF
     chmod +x "$R_DEST/run"
@@ -832,6 +854,7 @@ EOF
         echo "R_HOME=${R_DEST}/lib/R"
         echo "LD_LIBRARY_PATH=${R_DEST}/lib/R/lib:${R_DEST}/syslib"
         echo "R_LIBS_SITE=${R_DEST}/lib/R/site-library"
+        echo "FONTCONFIG_FILE=${R_DEST}/fontconfig/fonts.conf"
     } > "$R_DEST/.env"
 
     echo "$(date +%s)000" > "$R_DEST/.package-installed"
