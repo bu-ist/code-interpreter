@@ -592,6 +592,8 @@ install_r() {
             cat > \"\$rscript\" << 'RSCRIPT'
 #!/bin/bash
 R_BIN=\"${pkg_dest}/bin/R\"
+export LD_LIBRARY_PATH=\"${pkg_dest}/lib/R/lib:${pkg_dest}/syslib\${LD_LIBRARY_PATH:+:}\${LD_LIBRARY_PATH}\"
+export FONTCONFIG_FILE=\"\${FONTCONFIG_FILE:-${pkg_dest}/fontconfig/fonts.conf}\"
 if [ \"\$#\" -eq 0 ] || [ \"\${1#-}\" != \"\$1\" ]; then
     exec \"\$R_BIN\" --no-echo --no-restore \"\$@\"
 fi
@@ -659,12 +661,22 @@ RINSTALL
 }
 EOF
 
+        # NsJail mounts /usr but not /etc, so fontconfig cannot find
+        # /etc/fonts/fonts.conf and every R plot that draws text warns. The
+        # fonts are fine — they live under /usr/share/fonts. Carry the config
+        # into the R tree, which is mounted.
+        if [ -r /etc/fonts/fonts.conf ]; then
+            mkdir -p ${pkg_dest}/fontconfig
+            cp /etc/fonts/fonts.conf ${pkg_dest}/fontconfig/fonts.conf
+        fi
+
         cat > ${pkg_dest}/run << 'EOF'
 #!/bin/bash
 SCRIPT_DIR=\"\$(cd \"\$(dirname \"\${BASH_SOURCE[0]}\")\" && pwd)\"
 export R_HOME=\"\${SCRIPT_DIR}/lib/R\"
 export R_LIBS_SITE=\"\${SCRIPT_DIR}/lib/R/site-library\"
 export LD_LIBRARY_PATH=\"\${SCRIPT_DIR}/lib/R/lib:\${SCRIPT_DIR}/syslib\${LD_LIBRARY_PATH:+:}\${LD_LIBRARY_PATH}\"
+export FONTCONFIG_FILE=\"\${FONTCONFIG_FILE:-\${SCRIPT_DIR}/fontconfig/fonts.conf}\"
 exec \"\${SCRIPT_DIR}/bin/Rscript\" \"\$@\"
 EOF
         chmod +x ${pkg_dest}/run
@@ -674,6 +686,7 @@ EOF
             echo 'R_HOME=${pkg_dest}/lib/R'
             echo 'LD_LIBRARY_PATH=${pkg_dest}/lib/R/lib:${pkg_dest}/syslib'
             echo 'R_LIBS_SITE=${pkg_dest}/lib/R/site-library'
+            echo 'FONTCONFIG_FILE=${pkg_dest}/fontconfig/fonts.conf'
         } > ${pkg_dest}/.env
 
         echo \$(date +%s)000 > ${pkg_dest}/.package-installed
